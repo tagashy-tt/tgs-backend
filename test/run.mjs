@@ -37,7 +37,7 @@ const stt = http.createServer((req, res) => {
 const env = {
   ...process.env, PORT: String(PORT), DATABASE_URL: DB, DATABASE_SSL: 'disable', PAYPAL_CLIENT_ID: 'x', PAYPAL_CLIENT_SECRET: 'x', APP_BASE_URL: 'http://localhost',
   OWNER_EMAIL: 'owner@test.dev', STT_API_KEY: 'test-key', STT_API_URL: `http://127.0.0.1:${STT_PORT}/v1/audio/transcriptions`, SUBS_DAILY_SECONDS: '120', SUBS_MAX_SECONDS: '100', SUBS_MONTHLY_SECONDS: '200',
-  TRIAL_MAX_DEVICES_PER_IP: '5', TRUST_PROXY: 'true', SUBS_PER_MINUTE: '30', TRIAL_CLAIMS_PER_HOUR: '100',
+  TRIAL_MAX_DEVICES_PER_IP: '5', UPSCALE_PER_MINUTE: '100', TRUST_PROXY: 'true', SUBS_PER_MINUTE: '30', TRIAL_CLAIMS_PER_HOUR: '100',
   BETA_PREMIUM_EMAILS: '"beta1@test.dev","Beta2@Test.dev"\n  beta3@test.dev; <beta4@test.dev> , beta5@test.dev',
 };
 const srv = spawn('node', ['src/server.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -67,7 +67,7 @@ const signup = async (email, device, ip = '10.0.0.1') => {
 const dev = (c) => `device-${c}-aaaaaaaaaaaaaaaaaaaaaaaa`;
 
 try {
-  const h = await call('/health'); assert.equal(h.json.version, '0.5.5'); ok('health reports 0.5.5');
+  const h = await call('/health'); assert.equal(h.json.version, '0.6.0'); ok('health reports 0.6.0');
 
   // 1. hello only registers the device: no clock starts
   const hello = await call('/api/v1/device/hello', { method: 'POST', body: { deviceId: dev('A'), version: '1.1.0' }, ip: '10.0.0.1' });
@@ -143,7 +143,7 @@ try {
   } else ok('subtitles: monthly quota test skipped (first day of the month)');
 
   // 6c. everything that used to be free weekly is paid now
-  const u = await call('/api/v1/usage/consume', { method: 'POST', token: tFree, body: { feature: 'topaz' } }); assert.equal(u.status, 429); assert.equal(u.json.features.topaz.limit, 0); ok('usage: free accounts have 0 uses of Topaz / Check / Download');
+  const u = await call('/api/v1/usage/consume', { method: 'POST', token: tFree, body: { feature: 'check' } }); assert.equal(u.status, 429); assert.equal(u.json.features.check.limit, 0); assert.equal(u.json.features.topaz.limit, 5); ok('usage: free accounts have 0 uses of Check / Download and 5 of Topaz per week');
   const u2 = await call('/api/v1/usage/consume', { method: 'POST', token: t1, body: { feature: 'topaz' } }); assert.equal(u2.status, 200); assert.equal(u2.json.features.topaz.limit, null); ok('usage: the trial account is unlimited');
 
   // 7. ban revokes
@@ -211,6 +211,24 @@ try {
   const dg = await call('/api/v1/admin/diagnostics', { token: owTok });
   assert.equal(dg.status, 200, JSON.stringify(dg.json)); assert.equal(dg.json.trialSchema.ok, true); assert.equal(dg.json.betaCount, 5); assert.equal(dg.json.beta.find((b) => b.email === 'beta4@test.dev').reason, 'has_active_premium'); ok('diagnostics: owner sees schema status and why each beta email does/does not get the gift');
   assert.equal((await call('/api/v1/admin/diagnostics', { token: tB1, device: dev('B1') })).status, 403); ok('diagnostics: customers get 403');
+
+  // 10b. upscale en servidor: 5 usos gratis por semana, premium ilimitado, reembolso si falla
+  const png = fs.readFileSync(new URL('./fixtures/tiny.png', import.meta.url));
+  const up = (token, q = '?scale=2&format=png', body = png, ip = '10.0.7.1') => fetch(`${BASE}/api/v1/topaz/upscale${q}`, { method: 'POST', headers: { authorization: token ? `Bearer ${token}` : '', 'content-type': 'image/png', 'x-forwarded-for': ip }, body });
+  assert.equal((await up(null)).status, 401); ok('upscale: needs login');
+  const tU = await signup('up1@test.dev', dev('U1'), '10.0.7.1');
+  let r0 = await up(tU); assert.equal(r0.status, 200, await r0.clone().text());
+  const outBuf = Buffer.from(await r0.arrayBuffer());
+  assert.equal(r0.headers.get('content-type'), 'image/png'); assert.equal(outBuf.readUInt32BE(16), 128); assert.equal(outBuf.readUInt32BE(20), 96); assert.equal(r0.headers.get('x-usage-limit'), '5'); assert.equal(r0.headers.get('x-usage-remaining'), '4');
+  ok('upscale: 64x48 -> 128x96 PNG and counts 1 of 5 free uses');
+  for (let i = 0; i < 4; i++) assert.equal((await up(tU)).status, 200);
+  const r6 = await up(tU); assert.equal(r6.status, 429); assert.equal((await r6.json()).code, 'limit_reached'); ok('upscale: the 6th free use of the week is blocked');
+  const tU2 = await signup('up2@test.dev', dev('U2'), '10.0.7.2');
+  const bad = await up(tU2, '?scale=2', Buffer.from('esto no es una imagen '.repeat(20)), '10.0.7.2'); assert.equal(bad.status, 415);
+  const uuse = await call('/api/v1/me/usage', { token: tU2, device: dev('U2') }); assert.equal(uuse.json.features.topaz.used, 0); ok('upscale: a file that is not an image is rejected and the free use is refunded');
+  await pool.query(`INSERT INTO user_entitlements (user_id, feature, active, source, expires_at) SELECT id, 'premium', TRUE, 'paypal_lifetime', NULL FROM app_users WHERE email = 'up1@test.dev'`);
+  const rp = await up(tU, '?scale=2&format=jpg'); assert.equal(rp.status, 200); assert.equal(rp.headers.get('content-type'), 'image/jpeg'); ok('upscale: premium is not blocked by the weekly limit');
+  const hh = await call('/health'); assert.equal(hh.json.upscale.parallel >= 1, true); ok('health exposes upscale stats');
 
   // 11. rate limit on register
   let last;

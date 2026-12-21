@@ -138,3 +138,13 @@ The app-side usage checks are a deterrent against ordinary reinstall/reset bypas
 - **Trial 500**: the trial tables migration now runs in one transaction under a Postgres advisory lock (two containers starting during a deploy used to collide with `duplicate key ... pg_class_relname_nsp_index`), and each step is named in the logs.
 - **`GET /api/v1/admin/diagnostics`** (owner Bearer token): shows if the trial schema migrates (and the failing step), and for every email in `BETA_PREMIUM_EMAILS` whether the account exists and why it would or would not be gifted.
 - 500 errors now log the route (`Backend error on POST /api/v1/trial/claim: [step: ...] code message`) so Railway logs show the exact cause.
+
+
+## 0.6.0 — Upscale de imágenes en el servidor
+
+- `POST /api/v1/topaz/upscale` (alias `POST /api/v1/upscale`): cuerpo = imagen en binario (`Content-Type: image/*`), `Authorization: Bearer <sesión>`. Query: `model=general|anime`, `scale=2|4`, `format=png|jpg|webp`. Devuelve la imagen mejorada.
+- Gratis: `FREE_WEEKLY_TOPAZ` usos por semana (por defecto 5, semana desde el lunes 00:00 en `USAGE_TZ`). Premium/trial/owner: ilimitado. Si el proceso falla, el uso se devuelve. Cabeceras `X-Usage-*` con el estado.
+- Límites: `UPSCALE_MAX_MB` (15), megapíxeles de entrada (gratis 1.5 / premium 4), cola `UPSCALE_QUEUE`, paralelismo `UPSCALE_PARALLEL`, límite por IP y por usuario/hora (premium 60/h).
+- Motor: `tools/upscale.py` + modelos ONNX en `models/` (Real-ESRGAN compact, CPU con onnxruntime). El `Dockerfile` ahora usa Debian (onnxruntime no tiene ruedas para musl/Alpine) e instala python3.
+- `/health` incluye `upscale` (estado de la cola).
+- El vídeo no se procesa en el servidor: sigue en el dispositivo.

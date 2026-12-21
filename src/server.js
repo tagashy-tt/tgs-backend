@@ -9,8 +9,9 @@ import { createTrialService } from './trial.js';
 import { userIdType } from './schema.js';
 import { transcribe, sttConfig, toSrt } from './subtitles.js';
 import { analyzeFrozen } from './deadframes.js';
+import { upscaleImage, upscaleStats } from './upscale.js';
 
-const VERSION = '0.5.5';
+const VERSION = '0.6.0';
 
 const { Pool } = pg;
 const app = express();
@@ -522,7 +523,8 @@ app.get('/health', async (_req, res) => {
       ok: true,
       service: 'tay-studio-backend',
       version: VERSION,
-      database: 'connected'
+      database: 'connected',
+      upscale: upscaleStats()
     });
   } catch {
     res.status(503).json({
@@ -1392,7 +1394,7 @@ app.post('/api/v1/paypal/webhook', async (req, res, next) => {
  */
 
 const USAGE_FEATURES = {
-  topaz: { env: 'FREE_WEEKLY_TOPAZ', fallback: 0 },
+  topaz: { env: 'FREE_WEEKLY_TOPAZ', fallback: 5 }, // 5 free upscales per week (Premium, trial and owner: unlimited)
   check: { env: 'FREE_WEEKLY_CHECK', fallback: 0 },
   download: { env: 'FREE_WEEKLY_DOWNLOAD', fallback: 0 },
   deadframes: { env: 'FREE_WEEKLY_DEADFRAMES', fallback: 0 }
@@ -1654,6 +1656,84 @@ app.post('/api/v1/deadframes/analyze', deadFramesLimit, getUser,
     }
   }
 );
+
+/*
+ * Image upscaling on the server (Real-ESRGAN, CPU). Body = the image (any image/* type).
+ * Query: scale=2|4, model=general|anime, format=png|jpg|webp.
+ * Free accounts spend one weekly "topaz" use (refunded if the job fails); Premium, trial and owner are unlimited
+ * (with a per-account hourly cap so one account cannot hog the CPU).
+ */
+const UPSCALE_MAX_BYTES = (Number(process.env.UPSCALE_MAX_MB) || 15) * 1024 * 1024;
+const UPSCALE_MAX_MP = { free: Number(process.env.UPSCALE_FREE_MAX_MP) || 1.5, premium: Number(process.env.UPSCALE_PREMIUM_MAX_MP) || 4 };
+const upscaleIpLimit = rateLimit({ name: 'upscale-ip', windowMs: 60 * 1000, max: Number(process.env.UPSCALE_PER_MINUTE) || 6, key: (req) => req.ip });
+const upscaleUserLimit = rateLimit({ name: 'upscale-user', windowMs: 60 * 60 * 1000, max: Number(process.env.UPSCALE_PREMIUM_PER_HOUR) || 60, key: (req) => req.user?.id });
+
+async function spendWeeklyUse(user, feature) {
+  await ensureUsageSchema();
+  const week = await currentWeek();
+  const limit = usageLimit(feature);
+  const r = await pool.query(
+    `INSERT INTO usage_counters (user_id, feature, week_start, count)
+     SELECT $1, $2, $3, 1 WHERE $4 > 0
+     ON CONFLICT (user_id, feature, week_start)
+     DO UPDATE SET count = usage_counters.count + 1, updated_at = NOW()
+     WHERE usage_counters.count < $4
+     RETURNING count`,
+    [user.id, feature, week.week_start, limit]
+  );
+  return r.rowCount > 0;
+}
+
+async function refundWeeklyUse(user, feature) {
+  const week = await currentWeek();
+  await pool.query(
+    `UPDATE usage_counters SET count = GREATEST(0, count - 1), updated_at = NOW()
+     WHERE user_id = $1 AND feature = $2 AND week_start = $3`,
+    [user.id, feature, week.week_start]
+  );
+}
+
+const upscaleHandler = async (req, res, next) => {
+  let spent = false;
+  try {
+    const image = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    if (image.length < 100) throw httpError(400, 'Send the image in the request body');
+
+    const premium = await hasPremium(req.user);
+    if (!premium) {
+      if (!(await spendWeeklyUse(req.user, 'topaz'))) {
+        return res.status(429).json({ error: 'Weekly free limit reached', code: 'limit_reached', ...(await usageSnapshot(req.user)) });
+      }
+      spent = true;
+    }
+
+    const out = await upscaleImage(image, {
+      model: req.query.model,
+      scale: Number(req.query.scale) === 4 ? 4 : 2,
+      format: req.query.format,
+      maxMp: premium ? UPSCALE_MAX_MP.premium : UPSCALE_MAX_MP.free
+    });
+
+    const snap = await usageSnapshot(req.user);
+    const t = snap.features?.topaz || {};
+    res.set({
+      'Content-Type': out.mime,
+      'Cache-Control': 'no-store',
+      'Access-Control-Expose-Headers': 'X-Usage-Used, X-Usage-Limit, X-Usage-Remaining',
+      'X-Usage-Used': String(t.used ?? 0),
+      'X-Usage-Limit': String(t.limit ?? 'unlimited'),
+      'X-Usage-Remaining': String(t.remaining ?? 'unlimited')
+    });
+    res.send(out.buf);
+  } catch (error) {
+    if (spent) await refundWeeklyUse(req.user, 'topaz').catch(() => {});
+    if (error.code && error.status) return res.status(error.status).json({ error: error.message, code: error.code });
+    next(error);
+  }
+};
+
+app.post('/api/v1/topaz/upscale', upscaleIpLimit, getUser, upscaleUserLimit, express.raw({ type: () => true, limit: UPSCALE_MAX_BYTES }), upscaleHandler);
+app.post('/api/v1/upscale', upscaleIpLimit, getUser, upscaleUserLimit, express.raw({ type: () => true, limit: UPSCALE_MAX_BYTES }), upscaleHandler);
 
 /*
  * Admin (owner only): abuse log and device bans.
