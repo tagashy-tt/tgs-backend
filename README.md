@@ -148,3 +148,6 @@ The app-side usage checks are a deterrent against ordinary reinstall/reset bypas
 - Motor: `tools/upscale.py` + modelos ONNX en `models/` (Real-ESRGAN compact, CPU con onnxruntime). El `Dockerfile` ahora usa Debian (onnxruntime no tiene ruedas para musl/Alpine) e instala python3.
 - `/health` incluye `upscale` (estado de la cola).
 - El vídeo no se procesa en el servidor: sigue en el dispositivo.
+
+## 0.7.0 — Ecosistema creativo (contrato v1)
+Cloud Projects, Render Queue, Creator Assets / catálogo, Community y Developer Console en `src/ecosystem.js`. Detalle y qué falta en [docs/ECOSYSTEM_API.md](docs/ECOSYSTEM_API.md). Variables nuevas: `CLOUD_FREE_PROJECTS`, `CLOUD_PREMIUM_PROJECTS`, `CLOUD_RETENTION_DAYS`, `RENDER_QUEUE_ENABLED`, `RENDER_MAX_ACTIVE_JOBS`. Prueba: `node test/ecosystem.mjs`.

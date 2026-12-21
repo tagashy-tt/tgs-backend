@@ -10,8 +10,9 @@ import { userIdType } from './schema.js';
 import { transcribe, sttConfig, toSrt } from './subtitles.js';
 import { analyzeFrozen } from './deadframes.js';
 import { upscaleImage, upscaleStats } from './upscale.js';
+import { createEcosystem } from './ecosystem.js';
 
-const VERSION = '0.6.0';
+const VERSION = '0.7.0';
 
 const { Pool } = pg;
 const app = express();
@@ -1961,6 +1962,11 @@ app.get('/api/v1/torrent/policy', getUser, async (req, res, next) => {
     next(error);
   }
 });
+
+/*
+ * TGS Creative Ecosystem API v1 (cloud projects, render queue, creator assets, community, developer console). See docs/ECOSYSTEM_API.md.
+ */
+app.use('/api/v1', createEcosystem({ pool, getUser, hasPremium, isOwner, env }));
 
 /*
  * Error handling
