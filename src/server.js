@@ -11,6 +11,7 @@ import { transcribe, sttConfig, toSrt } from './subtitles.js';
 import { analyzeFrozen } from './deadframes.js';
 import { upscaleImage, upscaleStats } from './upscale.js';
 import { createEcosystem } from './ecosystem.js';
+import { createEconomy } from './economy.js';
 
 const VERSION = '0.7.0';
 
@@ -68,7 +69,9 @@ app.use(cors({
   }
 }));
 
-app.use(express.json({ limit: '256kb' }));
+// cosmetic uploads (base64 images up to 300 KB) have their own, larger parser inside the economy router
+const jsonSmall = express.json({ limit: '256kb' });
+app.use((req, res, next) => (/^\/api\/v1\/(creator|admin)\/cosmetics\/?$/.test(req.path) && req.method === 'POST' ? next() : jsonSmall(req, res, next)));
 
 // Anti-abuse rate limits (per IP, in memory). On Railway set TRUST_PROXY=true so req.ip is the real client address.
 app.use('/api/', rateLimit({ name: 'api', windowMs: 10 * 60 * 1000, max: 900 }));
@@ -1967,6 +1970,7 @@ app.get('/api/v1/torrent/policy', getUser, async (req, res, next) => {
  * TGS Creative Ecosystem API v1 (cloud projects, render queue, creator assets, community, developer console). See docs/ECOSYSTEM_API.md.
  */
 app.use('/api/v1', createEcosystem({ pool, getUser, hasPremium, isOwner, env }));
+app.use('/api/v1', createEconomy({ pool, getUser, hasPremium, isOwner, env }));
 
 /*
  * Error handling

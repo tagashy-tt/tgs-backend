@@ -151,3 +151,6 @@ The app-side usage checks are a deterrent against ordinary reinstall/reset bypas
 
 ## 0.7.0 — Ecosistema creativo (contrato v1)
 Cloud Projects, Render Queue, Creator Assets / catálogo, Community y Developer Console en `src/ecosystem.js`. Detalle y qué falta en [docs/ECOSYSTEM_API.md](docs/ECOSYSTEM_API.md). Variables nuevas: `CLOUD_FREE_PROJECTS`, `CLOUD_PREMIUM_PROJECTS`, `CLOUD_RETENTION_DAYS`, `RENDER_QUEUE_ENABLED`, `RENDER_MAX_ACTIVE_JOBS`. Prueba: `node test/ecosystem.mjs`.
+
+## 0.8 — Economía y perfiles
+Monedas, racha diaria, logros, tienda de cosméticos, cosméticos de la comunidad con aprobación del dueño y perfiles públicos. Ver `docs/ECONOMY_API.md`. Pruebas: `node test/economy.mjs`.
