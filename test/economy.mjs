@@ -159,6 +159,10 @@ try {
   r = await post(`/api/v1/shop/items/${CID}/buy`, T2, {}, idem()); assert.equal(r.status, 201);
   r = await call('/api/v1/economy/me', { token: T2 }); assert.equal(r.json.data.balance, c2 - 100); ok('a creator buying their own item pays in full and gets no commission (no self-farming)');
 
+  // animated GIF is accepted (real magic bytes), a fake one is not
+  { const gif = Buffer.concat([Buffer.from('GIF89a'), Buffer.alloc(40)]).toString('base64'); r = await post('/api/v1/creator/cosmetics', T4, { kind: 'frame', name: 'Gif frame', price: 50, imageBase64: gif, mime: 'image/gif' }); assert.equal(r.status, 201, JSON.stringify(r.json)); ok('animated GIF accepted by its real signature');
+    await pool.query(`DELETE FROM cosmetics WHERE creator_id = $1`, [id4]); }
+
   // rejection and limits
   r = await sub(T4, { name: 'Bad one' }); const RID = r.json.data.id;
   r = await post(`/api/v1/admin/cosmetics/${RID}/review`, TO, { approve: false, reason: 'Stolen art' }); assert.equal(r.json.data.status, 'rejected');

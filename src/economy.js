@@ -62,6 +62,7 @@ export function sniffImage(buf) {
   if (buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
   if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
   if (buf.length >= 12 && buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  if (buf.length >= 6 && ['GIF87a', 'GIF89a'].includes(buf.subarray(0, 6).toString('latin1'))) return 'image/gif';
   return '';
 }
 const rankOf = (lifetime) => {
@@ -338,7 +339,7 @@ export function createEconomy({ pool, getUser, hasPremium, isOwner, env }) {
     const buf = Buffer.from(b64, 'base64');
     if (buf.length > MAX_IMAGE) fail(413, 'image_too_large', `Images are limited to ${MAX_IMAGE} bytes`);
     const real = sniffImage(buf);
-    if (!real || (body?.mime && String(body.mime) !== real)) fail(415, 'unsupported_image', 'Only real PNG, WebP or JPEG images are accepted');
+    if (!real || (body?.mime && String(body.mime) !== real)) fail(415, 'unsupported_image', 'Only real PNG, WebP, GIF or JPEG images are accepted');
     return { buf, mime: real };
   }
   const priceOf = (v) => { const p = Number(v); if (!Number.isInteger(p) || p < MIN_PRICE || p > MAX_PRICE) fail(400, 'invalid_price', `price must be an integer ${MIN_PRICE}-${MAX_PRICE}`); return p; };
